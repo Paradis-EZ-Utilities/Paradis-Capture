@@ -18,6 +18,7 @@ public sealed class TrayIconController : IDisposable
     private readonly RecordingController _controller;
     private readonly System.Windows.Forms.Timer _timer;
     private readonly ToolStripMenuItem _pauseItem;
+    private readonly ToolStripMenuItem _micItem;
 
     public TrayIconController(RecordingSession session, RecordingController controller)
     {
@@ -31,6 +32,8 @@ public sealed class TrayIconController : IDisposable
             Refresh();
         });
         menu.Items.Add(_pauseItem);
+        _micItem = new ToolStripMenuItem("Mute microphone", null, (_, _) => controller.ToggleMicrophone());
+        menu.Items.Add(_micItem);
         menu.Items.Add(new ToolStripMenuItem("Stop and save", null, (_, _) => controller.Stop()));
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add(new ToolStripMenuItem("Show recording controls", null, (_, _) => ShowBar()));
@@ -72,6 +75,8 @@ public sealed class TrayIconController : IDisposable
         // NotifyIcon.Text is limited to 63 characters.
         _icon.Text = Truncate(paused ? $"Paradis Capture — paused at {time}" : $"Paradis Capture — recording {time}", 63);
         _pauseItem.Text = paused ? "Resume" : "Pause";
+        _micItem.Visible = _session.HasAudioTrack;
+        _micItem.Text = _session.MicrophoneOn ? "Mute microphone" : "Turn microphone on";
     }
 
     public void Notify(string message)

@@ -24,7 +24,8 @@ public sealed record RecordingOptions(
     string? OutputDeviceId,
     int Fps,
     VideoQuality Quality,
-    bool CaptureCursor);
+    bool CaptureCursor,
+    WindowAudioSource WindowAudio = WindowAudioSource.AllComputerAudio);
 
 public sealed record RecordingResult(string FilePath, TimeSpan Duration, long FileSizeBytes);
 
@@ -63,6 +64,14 @@ public sealed class RecordingSession : IDisposable
     private bool _lowSpaceWarned;
     private bool _mediaFoundationStarted;
 
+    // Microphone, switchable while recording (1.1.0). Its ring is in the mixer for the whole
+    // recording; the WASAPI source exists only while the microphone is on, so the device isn't held
+    // open (and Windows' microphone indicator is off) while it's muted.
+    private readonly object _micLock = new();
+    private MicrophoneChannel? _mic;
+    private WasapiCaptureSource? _computerSource;
+    private AudioRing? _computerRing;
+
     public RecordingSession(RecordingOptions options) => _options = options;
 
     public RecordingState State => (RecordingState)Volatile.Read(ref _state);
@@ -73,6 +82,15 @@ public sealed class RecordingSession : IDisposable
 
     /// <summary>Where the finished file will be written.</summary>
     public string FinalPath => _finalPath;
+
+    /// <summary>True if the file has an audio track, so the microphone can be switched on and off.</summary>
+    public bool HasAudioTrack { get; private set; }
+
+    /// <summary>Whether the microphone is currently being recorded.</summary>
+    public bool MicrophoneOn { get { lock (_micLock) return _mic?.IsOn == true; } }
+
+    /// <summary>True while computer audio comes from the recorded app only (not all computer audio).</summary>
+    public bool AppOnlyAudio => _computerSource?.IsAppOnly == true;
 
     /// <summary>Recording elapsed time (frozen while paused).</summary>
     public TimeSpan Elapsed => TimeSpan.FromTicks(_clock.RecordingNow());
@@ -138,19 +156,24 @@ public sealed class RecordingSession : IDisposable
         Log.Info($"Output {OutputSize} @ {_options.Fps} fps, {_options.Quality}: video {bitrate / 1_000_000.0:F2} Mbit/s, " +
                  $"audio {audioBitrate / 1000} kbit/s, keyframe every {format.GopSize} frames, source {frameSize}, crop {crop?.ToString() ?? "none"}");
 
-        bool withAudio = _options.SystemAudio || _options.Microphone;
+        var audioPlan = AudioMixPlan.For(_options.SystemAudio, _options.Microphone);
+        bool withAudio = audioPlan.HasAudioTrack;
+        HasAudioTrack = withAudio;
         _writer = CreateWriter(format, withAudio);
         _converter = new VideoConverter(_gfx, OutputSize.Width, OutputSize.Height, _options.Fps);
         _encoder = new VideoFrameEncoder(_gfx, _writer, _converter);
         _schedule = new FrameSchedule(_options.Fps);
 
-        if (withAudio) SetUpAudio();
+        if (withAudio) SetUpAudio(audioPlan);
 
         // Give capture and audio a moment to produce their first data, then start the clock: the
         // first video frame and the first audio sample then both land at (or very near) time zero.
         _capture.Start();
         _capture.WaitForFirstFrame(TimeSpan.FromMilliseconds(700));
         foreach (var s in _audioSources) s.WaitUntilStarted(TimeSpan.FromMilliseconds(700));
+        IAudioCaptureSource? micAtStart;
+        lock (_micLock) micAtStart = _mic?.Source;
+        micAtStart?.WaitUntilStarted(TimeSpan.FromMilliseconds(700)); // outside the lock: its events take it
 
         _capture.AttachClock(_clock);
         _clock.Start();
@@ -214,31 +237,110 @@ public sealed class RecordingSession : IDisposable
         _inProgressPath = FileNaming.InProgressPathFor(_finalPath);
     }
 
-    private void SetUpAudio()
+    private void SetUpAudio(AudioMixPlan plan)
     {
         // ~8 s of buffer per source: far more than any scheduling hiccup needs, ~3 MB each.
+        // Gains are fixed for the whole recording (see AudioMixPlan); with the microphone never
+        // toggled they are exactly 1.0.x's: one source at full level, both at -3 dB each.
         if (_options.SystemAudio)
         {
-            AddAudioSource(_options.OutputDeviceId, loopback: true);
+            var ring = new AudioRing(AudioMixer.SampleRate * 8);
+            _computerRing = ring;
+            _mixer.AddInput(ring, plan.ComputerAudioGain);
+            var source = new WasapiCaptureSource(_options.OutputDeviceId, loopback: true,
+                new AudioSourceTimeline(_clock, ring), ChooseAppOnlyProcess());
+            source.Problem += m => Warning?.Invoke(m);
+            source.Recovered += m => Warning?.Invoke(m);
+            source.FellBack += m => Warning?.Invoke(m);
+            _audioSources.Add(source);
+            _computerSource = source;
+            source.Start();
         }
-        if (_options.Microphone)
+
+        // The microphone's slot in the mix exists even while it's off, so it can be switched on
+        // at any point of the recording. An empty ring is silence and costs nothing to mix.
+        lock (_micLock)
         {
-            AddAudioSource(_options.MicrophoneDeviceId, loopback: false);
+            _mic = new MicrophoneChannel(_clock, _mixer, plan.MicrophoneGain, AudioMixer.SampleRate * 8, CreateMicrophoneSource);
+            if (_options.Microphone) _mic.TurnOn();
         }
+
+        Log.Info($"Audio at start: computer audio {(_options.SystemAudio ? $"on (gain {plan.ComputerAudioGain:0.00}, device {_options.OutputDeviceId ?? "Windows default"})" : "off")}, " +
+                 $"microphone {(_options.Microphone ? "on" : "off")} (gain {plan.MicrophoneGain:0.00}, device {_options.MicrophoneDeviceId ?? "Windows default"}), mixer inputs {_mixer.InputCount}");
     }
 
-    private void AddAudioSource(string? deviceId, bool loopback)
+    private IAudioCaptureSource CreateMicrophoneSource(AudioSourceTimeline timeline)
     {
-        var ring = new AudioRing(AudioMixer.SampleRate * 8);
-        var timeline = new AudioSourceTimeline(_clock, ring);
-        // Mixing two sources at full gain can clip; -3 dB each keeps headroom while staying loud.
-        _mixer.AddInput(ring, _options.SystemAudio && _options.Microphone ? 0.71f : 1f);
+        var source = new WasapiCaptureSource(_options.MicrophoneDeviceId, loopback: false, timeline);
+        source.Problem += m => { if (IsCurrentMic(source)) Warning?.Invoke(m); };
+        source.Recovered += m => { if (IsCurrentMic(source)) Warning?.Invoke(m); };
+        return source;
+    }
 
-        var source = new WasapiCaptureSource(deviceId, loopback, timeline);
-        source.Problem += m => Warning?.Invoke(m);
-        source.Recovered += m => Warning?.Invoke(m);
-        _audioSources.Add(source);
-        source.Start();
+    /// <summary>
+    /// The process whose sound alone is recorded, or 0 for all computer audio. Only for window
+    /// recordings with "Selected application only" chosen in Settings; anything uncertain means
+    /// all computer audio, with a note to the user, rather than a recording without sound.
+    /// </summary>
+    private uint ChooseAppOnlyProcess()
+    {
+        if (_options.WindowAudio != WindowAudioSource.SelectedApplication || _options.Target is not WindowTarget window) return 0;
+
+        string? reason =
+            !ProcessLoopback.IsSupported ? "this version of Windows can't record a single app's sound" :
+            !window.Process.IsKnown ? "the app behind the window couldn't be identified" :
+            !WindowProcessFinder.IsRunning(window.Process.Id) ? "the app is no longer running" :
+            null;
+        if (reason == null)
+        {
+            Log.Info($"Computer audio: only {window.Process.Name ?? "the app"} (process {window.Process.Id}) and its child processes");
+            return window.Process.Id;
+        }
+
+        Log.Info($"App-only audio not used: {reason}; recording all computer audio");
+        Warning?.Invoke("This app's sound couldn't be recorded on its own, so all computer audio is being recorded.");
+        return 0;
+    }
+
+    // ---------------------------------------------------------------- live microphone
+
+    /// <summary>
+    /// Switches the microphone on or off while recording (or paused). Returns false if that isn't
+    /// possible: the recording has no audio track, or it's no longer running. Safe from the UI thread:
+    /// opening a microphone happens on its own capture thread, and closing one is handed off.
+    /// </summary>
+    public bool SetMicrophone(bool on)
+    {
+        if (!HasAudioTrack) return false;
+        IAudioCaptureSource? toClose = null;
+        lock (_micLock)
+        {
+            if (_mic == null || State is not (RecordingState.Recording or RecordingState.Paused)) return false;
+            if (on == _mic.IsOn) return true;
+            if (on) _mic.TurnOn();
+            else toClose = _mic.TurnOff();
+        }
+        Log.Info($"Microphone {(on ? "on" : "off")} at {Elapsed:hh\\:mm\\:ss}");
+
+        // Closing waits for the capture thread; keep that off the UI thread. Audio it already
+        // captured stays in the ring and is mixed in as usual.
+        if (toClose != null) Task.Run(() => DisposeQuietly(toClose));
+        return true;
+    }
+
+    private bool IsCurrentMic(WasapiCaptureSource source)
+    {
+        lock (_micLock) return ReferenceEquals(_mic?.Source, source);
+    }
+
+    private IAudioCaptureSource? TakeMicrophone()
+    {
+        lock (_micLock) return _mic?.TurnOff();
+    }
+
+    private static void DisposeQuietly(IAudioCaptureSource source)
+    {
+        try { source.Dispose(); } catch (Exception ex) { Log.Warn("Closing the microphone", ex); }
     }
 
     // ---------------------------------------------------------------- pause / resume / stop
@@ -295,6 +397,8 @@ public sealed class RecordingSession : IDisposable
                            & (_audioThread?.Join(TimeSpan.FromSeconds(30)) ?? true);
         if (!threadsExited) Log.Error("An encoding thread did not stop; leaving its resources to the process to reclaim");
         foreach (var s in _audioSources) s.Stop();
+        if (TakeMicrophone() is { } mic) DisposeQuietly(mic);
+        LogAudioSummary();
 
         NativeMethods.SetThreadExecutionState(NativeMethods.ES_CONTINUOUS);
 
@@ -334,6 +438,22 @@ public sealed class RecordingSession : IDisposable
         {
             Fail(ex);
         }
+    }
+
+    /// <summary>How much audio each source really delivered: the first thing to check if a file is silent.</summary>
+    private void LogAudioSummary()
+    {
+        if (!HasAudioTrack) return;
+        static string Secs(long frames) => $"{frames / (double)AudioMixer.SampleRate:F1} s";
+        var computer = _computerRing;
+        string mic;
+        lock (_micLock)
+        {
+            mic = _mic == null ? "none"
+                : $"{Secs(_mic.Ring.WrittenFrames)} received, switched on {_mic.SourcesStarted} time(s), {_mic.Ring.DroppedLateFrames} late frames";
+        }
+        Log.Info($"Audio summary: computer audio {(computer != null ? Secs(computer.WrittenFrames) + " received" : "off")}; microphone {mic}; " +
+                 $"{Secs(_mixer.EmittedFrames)} written to the file");
     }
 
     /// <summary>
@@ -582,6 +702,7 @@ public sealed class RecordingSession : IDisposable
         }
         foreach (var s in _audioSources) s.Dispose();
         _audioSources.Clear();
+        if (TakeMicrophone() is { } mic) DisposeQuietly(mic);
 
         _capture?.Dispose();
         _capture = null;

@@ -52,27 +52,42 @@
     <CheckBox x:Name="CursorBox" Content="Include the mouse cursor" Margin="0,12,0,0" />
 
     <TextBlock Text="AUDIO" Style="{StaticResource Caption}" Margin="0,20,0,6" />
-    <CheckBox x:Name="SystemAudioBox" Content="Record computer audio" />
-    <Grid Margin="0,8,0,0">
+    <!-- Defaults: what the main screen's audio switches show when Paradis Capture opens. -->
+    <CheckBox x:Name="SystemAudioBox" Content="Computer audio on by default" />
+    <CheckBox x:Name="MicrophoneCheck" Content="Microphone on by default" Margin="0,8,0,0" />
+    <Grid Margin="0,12,0,0">
       <Grid.ColumnDefinitions>
-        <ColumnDefinition Width="Auto" />
         <ColumnDefinition Width="*" />
+        <ColumnDefinition Width="Auto" />
       </Grid.ColumnDefinitions>
-      <TextBlock Text="From" VerticalAlignment="Center" Margin="22,0,8,0" Foreground="{StaticResource TextDim}" />
-      <ComboBox x:Name="OutputDeviceBox" Grid.Column="1" DisplayMemberPath="Name"
-                IsEnabled="{Binding IsChecked, ElementName=SystemAudioBox}" />
+      <TextBlock Text="Output device" VerticalAlignment="Center" />
+      <ComboBox x:Name="OutputDeviceBox" Grid.Column="1" Width="250" DisplayMemberPath="Name" />
+    </Grid>
+    <Grid Margin="0,10,0,0">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="*" />
+        <ColumnDefinition Width="Auto" />
+      </Grid.ColumnDefinitions>
+      <TextBlock Text="Microphone" VerticalAlignment="Center" />
+      <ComboBox x:Name="MicrophoneDeviceBox" Grid.Column="1" Width="250" DisplayMemberPath="Name" />
     </Grid>
 
-    <CheckBox x:Name="MicrophoneCheck" Content="Record microphone" Margin="0,14,0,0" />
-    <Grid Margin="0,8,0,0">
+    <TextBlock Text="WINDOW RECORDING" Style="{StaticResource Caption}" Margin="0,20,0,6" />
+    <Grid>
       <Grid.ColumnDefinitions>
-        <ColumnDefinition Width="Auto" />
         <ColumnDefinition Width="*" />
+        <ColumnDefinition Width="Auto" />
       </Grid.ColumnDefinitions>
-      <TextBlock Text="From" VerticalAlignment="Center" Margin="22,0,8,0" Foreground="{StaticResource TextDim}" />
-      <ComboBox x:Name="MicrophoneDeviceBox" Grid.Column="1" DisplayMemberPath="Name"
-                IsEnabled="{Binding IsChecked, ElementName=MicrophoneCheck}" />
+      <TextBlock Text="Computer audio" VerticalAlignment="Center" />
+      <!-- Item order must match the WindowAudioSource enum (AllComputerAudio, SelectedApplication). -->
+      <ComboBox x:Name="WindowAudioBox" Grid.Column="1" Width="250" SelectedIndex="0">
+        <ComboBoxItem Content="All computer audio" />
+        <ComboBoxItem Content="Selected application only" />
+      </ComboBox>
     </Grid>
+    <TextBlock x:Name="WindowAudioHint" Style="{StaticResource Caption}" Margin="0,8,0,0" TextWrapping="Wrap"
+               Visibility="Collapsed"
+               Text="Records only the chosen window's app, without notifications or other apps. Monitor and region recordings always use all computer audio." />
 
     <TextBlock Text="HOTKEYS" Style="{StaticResource Caption}" Margin="0,20,0,6" />
     <Grid>
@@ -127,7 +142,7 @@
         <TextBlock Text="Simple Screen &amp; Audio Recorder" Style="{StaticResource Caption}" FontSize="12" Margin="1,1,0,0" />
       </StackPanel>
     </StackPanel>
-    <TextBlock x:Name="VersionText" Text="Version 1.0.2" Margin="0,18,0,0" />
+    <TextBlock x:Name="VersionText" Text="Version 1.1.0" Margin="0,18,0,0" />
     <TextBlock Text="Created by D.Y. Paradis" Margin="0,2,0,0" />
 
     <!-- The umbrella collection this app belongs to. -->

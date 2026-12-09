@@ -271,7 +271,7 @@ light text on a light background: the 1.0.0 Settings dropdowns were close to bla
 applied to tooltips and the text-box right-click menu. Scoping the TextBlock style instead would
 mean touching every window; giving the handful of light-by-default controls dark surfaces fixes
 the cause in one file. Disabled dropdowns dim to 60% opacity, so they read as inactive but stay
-legible; the audio device dropdowns are disabled while their source is switched off.
+legible. (Up to 1.0.2 the audio device dropdowns were disabled while their source was off; since 1.1.0 they always apply, because the main screen can switch either source on for one recording.)
 
 ## 13. Threads
 
@@ -287,7 +287,115 @@ run at above-normal priority because WASAPI buffers are small and overruns are a
 Shared state is deliberately tiny: ring buffers with a lock, a lock around our own use of the
 D3D11 immediate context, and interlocked fields for state and counters.
 
+## 14. Settings hold the audio defaults; the main screen is per recording (1.1.0)
+
+**Decision.** Settings stores `DefaultComputerAudio` (on) and `DefaultMicrophone` (off). The main
+window's switches start from them on every launch, and flipping them changes only the next
+recording; they are never saved. Changing a default in Settings moves the matching switch;
+saving Settings for any other reason leaves this recording's switches alone.
+
+**Why.** Up to 1.0.2 the switches *were* the setting: whatever you used last stuck. A regular user
+kept recording classes without her microphone because a one-off "mic off" silently became the
+new normal. Separating "my normal setup" from "this time" fixes that without adding any control
+to the main screen.
+
+**Migration.** 1.0.2 saved the switches as `RecordSystemAudio`/`RecordMicrophone`, and the next
+launch started from them. When a file has no 1.1.0 defaults yet, those values become the
+defaults, so an upgrade starts exactly as 1.0.2 would have. (The first 1.1.0 release candidate
+dropped them instead, which switched the microphone off for everyone who recorded with it: the
+reported "microphone no longer recorded" regression.) Files with neither start at the recommended
+computer audio on, microphone off. Every other field (folder, devices, quality, frame
+rate, hotkeys, cursor, tray option) loads unchanged. Loading also became tolerant: an unknown or
+invalid value (a preset from a newer version, a typo) resets only that field instead of the whole
+file, which previously fell back to all defaults. The model and loader moved to
+`ParadisCapture.Core` so this is unit-tested against a real 1.0.2 file.
+
+## 15. Live microphone: one ring for the whole recording, a source only while it's on (1.1.0)
+
+**Decision.** When a recording has an audio track, the mixer gets a microphone ring at Record
+time whether or not the microphone is on (`MicrophoneChannel`, in Core so it is unit-tested with a
+fake capture source). Switching the microphone on creates a WASAPI capture
+source with a fresh `AudioSourceTimeline` writing into that ring; switching it off stops and
+releases the source. Mixer gains are fixed for the whole recording (`AudioMixPlan`).
+
+**Why.**
+
+- **Nothing in the engine changes shape mid-recording.** The mixer is clocked and reads every
+  ring each block (§3); a ring nobody writes is silence. So muting is just "stop writing", and
+  the mixer, the AAC track and the clock never notice.
+- **A fresh timeline lands the microphone at its true time.** Its first packet re-syncs to its
+  own QPC timestamp (§1, §2), so a microphone switched on at 42:18 starts at 42:18 in the file.
+  The same is true while paused: the clock drops paused packets as usual. Unit tests switch the
+  microphone off and on (also while paused) with the real clock, timeline, ring and mixer.
+- **The microphone isn't held open while muted.** Keeping the device open and discarding its
+  samples would make the button instant but keep Windows' microphone-in-use indicator on, which
+  is the opposite of what "mute" should tell you. Opening a shared-mode capture stream takes tens
+  of milliseconds and happens on the source's own thread, so it costs nothing visible.
+- **Fixed gains keep computer audio steady.** Changing the computer audio's gain when the
+  microphone comes and goes would make it jump in volume at every click. The gains reproduce 1.0.x
+  exactly when the microphone is never toggled (one source at full level, both at -3 dB each). A
+  microphone switched on later, alongside computer audio, gets the -3 dB it would have had from
+  the start; the soft clipper covers the rare loud overlap.
+- **No audio track, no microphone.** With both switches off the file has no audio track (as in
+  1.0.x), and an MP4 track can't be added mid-recording. Always writing a silent AAC track instead
+  would cost ~60 MB per hour for recordings meant to be silent, so the bar shows **No audio**.
+
+## 16. App-only audio: process loopback, found by title, falling back to all audio (1.1.0)
+
+**Decision.** For window recordings with **Selected application only** chosen in Settings, the
+computer audio source opens Windows' process loopback device (`VAD\Process_Loopback` via
+`ActivateAudioInterfaceAsync`, `PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE`) for the
+window's process. Any failure, at Record or later, makes that source fall back to ordinary
+loopback of the output device for the rest of the recording, with a note on the bar.
+
+**Why.**
+
+- **The picker doesn't say which process a window belongs to.** `GraphicsCapturePicker` returns a
+  capture item with a title and size, not a window handle. At pick time, visible top-level windows
+  with that exact title are collected; one process wins outright, otherwise the size settles it,
+  otherwise nothing is chosen. Store apps are hosted by ApplicationFrameHost, so their real
+  process is taken from the frame's child window. Guessing wrong would record the wrong app, so
+  anything ambiguous means all computer audio.
+- **The process tree is included** because browsers, Teams (WebView2) and others play sound from
+  child processes, not the process that owns the window.
+- **Same pipeline as everything else.** The stream feeds an ordinary `AudioSourceTimeline` with
+  QPC timestamps, so drift correction, pause and sync are exactly as for device loopback. It is
+  event-driven (as Windows' own sample does) and asks for 48 kHz 16-bit stereo with Windows doing
+  the conversion, since process loopback has no mix format to query.
+- **Falling back rather than failing.** The brief was clear that a recording without sound is the
+  worst outcome. What can't be detected is an app that is simply quiet: that's silence, as heard.
+- **Not automatic.** It stays a Settings preference, default off; monitor and region recordings
+  always use the whole output device.
+
 ---
+
+## What to check in 1.1.0
+
+Capture, the video pipeline, `RecordingClock`, the timeline, the presets and MP4 finalization are
+untouched. With the microphone never toggled and app-only audio off, the audio mix is identical
+to 1.0.2. Changed: settings model, main window audio switches, Settings audio section, the
+recording bar and tray menu, and the audio sources in `RecordingSession`/`WasapiCaptureSource`.
+
+1. **Defaults.** Fresh install: computer audio on, microphone off. A 1.0.2 settings file: the
+   switches start as 1.0.2 left them, every other preference kept. Set both defaults on in Settings, close, reopen: both on.
+2. **Per-recording switches.** Turn the microphone off on the main window, record, close and
+   reopen: back to the Settings defaults.
+3. **Live microphone.** Start with the mic on, click **Mic on** → **Mic off** (Windows' mic
+   indicator should disappear), then back on; the file has your voice only in the "on" stretches,
+   in sync. Start with the mic off and switch it on mid-recording. Try it while paused too. The
+   log records `Audio at start: …` (which sources, gains and devices), `Microphone: capturing
+   "<device>"` each time it opens, `Microphone on/off at hh:mm:ss` for each switch, and at the end
+   `Audio summary: … microphone N s received`. If a file has no voice, that line says whether the
+   microphone delivered nothing (device or Windows privacy setting) or was simply off.
+4. **No audio.** Both switches off: the bar says **No audio** and the file has no sound track.
+5. **App-only audio.** Settings → Window recording → Selected application only. Pick a browser
+   or call window, play something in another app (Spotify, a Discord ping, a notification): only
+   the picked app should be in the file. The log says `capturing only process N`. Pick a window
+   while the setting is on and check the main window's line ("Only this app's sound…").
+6. **Fallback.** Monitor and region recordings ignore the setting. If Windows refuses process
+   loopback, the bar says all computer audio is being recorded and the file has sound.
+7. **Unchanged.** Recording bar still absent from the recording; main window, Settings, About
+   still capturable when idle; 30/60 FPS and presets as before.
 
 ## What to check in 1.0.2
 

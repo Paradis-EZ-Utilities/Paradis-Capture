@@ -24,8 +24,11 @@ public partial class SettingsWindow : Window
         FpsBox.SelectedIndex = settings.FrameRate == 60 ? 1 : 0;
         QualityBox.SelectedIndex = Math.Clamp((int)settings.Quality, 0, QualityBox.Items.Count - 1);
         CursorBox.IsChecked = settings.CaptureCursor;
-        SystemAudioBox.IsChecked = settings.RecordSystemAudio;
-        MicrophoneCheck.IsChecked = settings.RecordMicrophone;
+        SystemAudioBox.IsChecked = settings.DefaultComputerAudio;
+        MicrophoneCheck.IsChecked = settings.DefaultMicrophone;
+        WindowAudioBox.SelectedIndex = settings.WindowAudio == WindowAudioSource.SelectedApplication ? 1 : 0;
+        WindowAudioBox.SelectionChanged += (_, _) => UpdateWindowAudioHint();
+        UpdateWindowAudioHint();
         StartStopBox.Text = settings.StartStopHotkey;
         PauseResumeBox.Text = settings.PauseResumeHotkey;
         HideControlsBox.IsChecked = settings.HideControlsWhileRecording;
@@ -90,6 +93,9 @@ public partial class SettingsWindow : Window
         BitrateHint.Text = $"{purpose} A full-screen 1080p recording uses at most about {gb:F1} GB per hour, " +
                            "and less when the screen is mostly still. Resolution is never reduced.";
     }
+
+    private void UpdateWindowAudioHint() =>
+        WindowAudioHint.Visibility = WindowAudioBox.SelectedIndex == 1 ? Visibility.Visible : Visibility.Collapsed;
 
     private int SelectedFps() => FpsBox.SelectedIndex == 1 ? 60 : 30;
 
@@ -221,8 +227,9 @@ public partial class SettingsWindow : Window
         _settings.FrameRate = SelectedFps();
         _settings.Quality = SelectedQuality();
         _settings.CaptureCursor = CursorBox.IsChecked == true;
-        _settings.RecordSystemAudio = SystemAudioBox.IsChecked == true;
-        _settings.RecordMicrophone = MicrophoneCheck.IsChecked == true;
+        _settings.DefaultComputerAudio = SystemAudioBox.IsChecked == true;
+        _settings.DefaultMicrophone = MicrophoneCheck.IsChecked == true;
+        _settings.WindowAudio = WindowAudioBox.SelectedIndex == 1 ? WindowAudioSource.SelectedApplication : WindowAudioSource.AllComputerAudio;
         _settings.OutputDeviceId = (OutputDeviceBox.SelectedItem as AudioDeviceChoice)?.Id;
         _settings.MicrophoneDeviceId = (MicrophoneDeviceBox.SelectedItem as AudioDeviceChoice)?.Id;
         _settings.StartStopHotkey = startStop;

@@ -1,6 +1,6 @@
 # Paradis Capture
 
-**Simple Screen & Audio Recorder** · version 1.0.2 · Windows 10 (2004+) and 11, 64-bit
+**Simple Screen & Audio Recorder** · version 1.1.0 · Windows 10 (2004+) and 11, 64-bit
 
 Part of [**Paradis EZ Utilities**](https://github.com/Paradis-EZ-Utilities): small, simple, free.
 EZ.
@@ -20,15 +20,13 @@ and resume, record at 30 or 60 FPS, and pick a **Compact**, **Standard**, **High
 It runs entirely on your PC. There's no account, no telemetry, no uploads, no recording time
 limit and no watermark. No streaming, scenes or overlays either: it records and saves the file.
 
-- Join my discord if you have any issues; https://discord.gg/AGJ79FQvTm
-
 ---
 
 ## For normal use
 
 ### Getting it running
 
-Unzip `ParadisCapture-v1.0.2.zip` anywhere (your Desktop, Documents, a USB stick) and run
+Unzip `ParadisCapture-v1.1.0.zip` anywhere (your Desktop, Documents, a USB stick) and run
 `ParadisCapture.exe`. There's nothing to install: it carries its own copy of .NET. To build it
 yourself, see the [developer instructions](#for-developers).
 
@@ -53,19 +51,26 @@ want to remove those too.
 
 2. **Choose your audio.** Two independent switches:
    - **Computer audio** — everything you can hear coming out of your PC.
-   - **Microphone** — off by default.
+   - **Microphone** — your microphone.
 
-   With both on, both end up in the file, mixed.
+   They start the way you set them in Settings (computer audio on and microphone off for a new
+   install; an upgrade from 1.0.2 keeps the switches you had). Flipping them here is for this recording only: the next time Paradis
+   Capture opens, they're back to your Settings. With both on, both end up in the file, mixed.
 
 3. **Press RECORD.** The main window disappears and a small bar appears at the bottom of your
-   main screen: a blinking red dot, the elapsed time, **Pause** and **Stop**. The bar never
-   appears in the recording.
+   main screen: a blinking red dot, the elapsed time, **Mic**, **Pause** and **Stop**. The bar
+   never appears in the recording.
 
 4. **Press Stop** when you're done. Paradis Capture tells you where the file went and offers
    **Open Folder** and **Play**.
 
 ### While recording
 
+- **Mic on / Mic off** — mutes or unmutes the microphone without stopping. Forgot to switch it
+  on? Click it and the microphone is recorded from that moment. When it's off, Paradis Capture
+  closes the microphone completely (Windows' microphone indicator goes away) and the recording has
+  silence for it. This works whenever the recording has sound; if both audio switches were off
+  at Record, the recording has no audio track and the button says **No audio**.
 - **Pause / Resume** — the paused stretch simply isn't in the file; there's no gap and no second
   file.
 - **Hotkeys** work even while a game has focus. By default:
@@ -74,7 +79,7 @@ want to remove those too.
 
   Both can be changed or switched off in Settings.
 - **The — button** hides the bar to the system tray. Double-click the tray icon to bring it back,
-  or right-click it to pause or stop. Handy for full-screen games.
+  or right-click it to pause, stop or mute the microphone. Handy for full-screen games.
 - Your PC won't go to sleep or blank the screen mid-recording.
 
 ### Where recordings go
@@ -107,16 +112,37 @@ Small on purpose:
 | Frame rate | 30 FPS | 60 FPS for games and playtests |
 | Quality | Standard | Compact / Standard / High / Maximum, see below |
 | Include the mouse cursor | On | |
-| Computer audio device | Follows Windows | |
-| Microphone device | Follows Windows | |
+| Computer audio on by default | On | Where the main screen's switch starts |
+| Microphone on by default | Off | Where the main screen's switch starts |
+| Output device | Follows Windows | Whose sound "computer audio" records |
+| Microphone | Follows Windows | |
+| Window recording: computer audio | All computer audio | Or **Selected application only**, see below |
 | Hotkeys | `Ctrl+Shift+F9`, `Ctrl+Shift+F10` | Click the box, press the keys; `Del` clears |
 | Hide the bar to the tray when recording starts | Off | |
 
 Settings are saved in `%LocalAppData%\ParadisCapture\settings.json` and remembered between
 launches. The main window shows the current quality and frame rate next to the Settings link;
-frame rate and quality are only changed in Settings, so the main window stays simple. At the
+frame rate and quality are only changed in Settings, so the main window stays simple. The same
+goes for audio: Settings holds your normal setup, the main window's switches are what you want
+this time, and they never overwrite Settings. At the
 bottom of Settings are links to **About** (version, credits and **More from Paradis EZ
 Utilities**) and the log folder.
+
+### Recording just one app's sound
+
+For window recordings you can record only the recorded app's sound instead of everything: a
+Zoom or Teams call without Discord pings, Spotify or Windows notification sounds. In Settings,
+set **Window recording → Computer audio** to **Selected application only**. Once a window is
+chosen, the main window says "Only this app's sound is recorded".
+
+- It applies only to window recordings. Monitor and region recordings always record all computer
+  audio.
+- The app's helper processes are included (browsers, Teams and other apps often play sound from
+  a child process).
+- Needs Windows 11, or Windows 10 build 20348 or later.
+- If Paradis Capture can't tell which app owns the window (for example two apps with windows of
+  the same title and size), or Windows won't provide that app's sound, it records all computer
+  audio instead and says so, rather than making a recording without sound.
 
 ### Quality presets and file size
 
@@ -205,8 +231,13 @@ the temporary file is deleted.
   captured. Paradis Capture asks Windows to turn it off at startup; if your Windows version
   doesn't allow that, the border is cosmetic and isn't recorded.
 - **No webcam, no editing, no screenshots.** Not planned.
-- **Per-application audio** (recording only Teams, not a Discord ping) is not implemented yet —
-  see [Not built yet](#not-built-yet).
+- **App-only audio** finds the app behind a picked window by its title, because Windows' picker
+  doesn't say which app it belongs to. If the window title changes between picking it and
+  pressing Record that's fine (it's identified when picked); if two different apps have windows
+  with the same title and size, all computer audio is recorded instead. It also can't detect an
+  app that simply plays nothing: you get silence for it, as you would hear.
+- **The microphone needs an audio track.** If both audio switches are off when you press Record,
+  the file has no sound at all and the microphone can't be switched on later in that recording.
 - Resolutions above 4096 pixels in either direction are scaled down, because that's where
   hardware H.264 encoders stop.
 
@@ -241,9 +272,12 @@ Or open `ParadisCapture.sln` in Visual Studio and press F5.
 dotnet test
 ```
 
-49 tests covering the parts where a bug is invisible until you watch a three-hour recording:
+77 tests covering the parts where a bug is invisible until you watch a three-hour recording:
 pause/resume timeline maths, audio clock drift over a simulated 3 hours at several device rates,
-silence gaps in loopback capture, surround downmixing, PCM formats, output sizing, file naming and the quality presets.
+silence gaps in loopback capture, surround downmixing, PCM formats, output sizing, file naming, the quality presets, loading settings files from every earlier version, the audio
+defaults, the microphone path (on at start, switched on mid-recording, muted and unmuted repeatedly, mixed
+with computer audio, also while paused) and
+picking the process behind a window.
 They are plain .NET and run on any OS.
 
 ### Publish
@@ -252,7 +286,7 @@ They are plain .NET and run on any OS.
 dotnet publish src/ParadisCapture -p:PublishProfile=win-x64-self-contained
 ```
 
-Produces a single self-contained `publish/win-x64/ParadisCapture.exe` (~75 MB, version 1.0.2) that runs on a PC
+Produces a single self-contained `publish/win-x64/ParadisCapture.exe` (~75 MB, version 1.1.0) that runs on a PC
 with no .NET installed. For a smaller, framework-dependent build:
 
 ```powershell
@@ -271,6 +305,9 @@ src/
     Audio/SampleConverter.cs       any PCM/float capture format -> stereo float, surround downmix
     Audio/AudioSourceTimeline.cs   places packets on the timeline; corrects device clock drift
     Audio/AudioMixer.cs            sums sources, emits 16-bit PCM blocks on the clock
+    Audio/AudioMixPlan.cs          audio track or not, and fixed per-source gains
+    Settings/AppSettings.cs        saved preferences and tolerant JSON loading/migration
+    Util/WindowProcessMatcher.cs   picks the process behind a picked window
     Video/VideoGeometry.cs         output sizing, letterboxing, region normalisation
     Video/FrameTiming.cs           constant-frame-rate schedule, frame selection
     Video/EncoderSettings.cs       quality presets: bitrate, keyframe interval, audio bitrate
@@ -284,7 +321,8 @@ src/
     Capture/CaptureTarget.cs       window / monitor / region, and how each resolves
     Capture/CapturePickerService.cs  Windows' own "choose what to share" picker
     Video/VideoConverter.cs        GPU colour conversion, scaling and letterboxing (NV12)
-    Audio/WasapiCaptureSource.cs   one WASAPI endpoint (loopback or mic) with reconnection
+    Audio/WasapiCaptureSource.cs   one WASAPI endpoint (loopback, app-only loopback or mic) with reconnection
+    Audio/ProcessLoopback.cs       activates Windows' per-process loopback stream
     Encoding/MediaWriter.cs        Media Foundation sink writer: H.264 + AAC in MP4
     Encoding/VideoFrameEncoder.cs  GPU-texture encoding, with a system-memory fallback
     Encoding/Remuxer.cs            fragmented MP4 -> regular MP4, no re-encoding
@@ -305,6 +343,7 @@ tests/
 | H.264 and AAC encoding, MP4 muxing | Media Foundation Sink Writer |
 | Final container conversion | Media Foundation Source Reader (passthrough) |
 | Computer audio | WASAPI loopback capture (shared mode) |
+| One app's audio | WASAPI process loopback (`ActivateAudioInterfaceAsync`, process tree) |
 | Microphone | WASAPI capture (shared mode) |
 | Global hotkeys | `RegisterHotKey` |
 | Keeping the recording bar out of recordings | `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)` |
@@ -337,7 +376,10 @@ sync) and version 1.0.0 as a whole have been tested on real Windows hardware, in
 76-minute gameplay recording. Version 1.0.1 changes only the Settings styling, the quality
 presets (Compact and Standard are bit-for-bit unchanged) and the About view; capture, audio,
 timing and encoding code are untouched. Version 1.0.2 only narrows which window is hidden from
-captures. See [DECISIONS.md](DECISIONS.md#what-to-check-in-102) for what to look at.
+captures. Version 1.1.0 changes how audio is set up and adds the live microphone and app-only
+audio; video capture, timing, encoding and the presets are untouched, and recordings where the
+microphone is never toggled mix exactly as before. See
+[DECISIONS.md](DECISIONS.md#what-to-check-in-110) for what to look at.
 
 ### Branding
 
@@ -356,6 +398,15 @@ called Paradis Capture, and the exe is still `ParadisCapture.exe`.
 
 ### Version history
 
+- **1.1.0** — Audio that remembers how you like it. Settings now hold the default for computer
+  audio and microphone, and the main window's switches start from them every launch; flipping a
+  switch on the main window is for that recording only. New **Mic** button on the recording bar
+  (and in the tray menu) mutes or unmutes the microphone without stopping, and can switch it on
+  mid-recording. Window recordings can optionally record only the selected app's sound
+  (Settings → Window recording). Settings files from earlier versions load with every preference
+  kept, and the audio switches start as 1.0.2 left them (new installs: computer audio on,
+  microphone off).
+
 - **1.0.2** — Paradis Capture now shows up in screenshots and other screen recorders. The main
   window, Settings, About and the region overlay are never hidden from capture; only the small
   recording bar is, and only while a recording is running. The main window now hides just
@@ -370,10 +421,4 @@ called Paradis Capture, and the exe is still `ParadisCapture.exe`.
 
 ### Not built yet
 
-- **Per-application audio capture** (record only the app you're recording). Windows 10 2004+
-  supports it via `ActivateAudioInterfaceAsync` with
-  `AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK`. It would slot in as another
-  `WasapiCaptureSource`-shaped class feeding its own `AudioSourceTimeline`: the mixer already
-  takes any number of sources, so nothing else needs to change. Deliberately left out of the
-  first version.
 - Recovering an interrupted `.recording.mp4` from inside the app (today you rename it by hand).

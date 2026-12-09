@@ -39,7 +39,9 @@ public static class CapturePickerService
 
         if (item == null) return null;
         Log.Info($"Picked capture item \"{item.DisplayName}\" ({item.Size.Width} x {item.Size.Height})");
-        return new WindowTarget(item, string.IsNullOrWhiteSpace(item.DisplayName) ? "Selected window" : item.DisplayName);
+        // Identified now, while the window's title still matches what the picker reported.
+        var process = WindowProcessFinder.Find(item);
+        return new WindowTarget(item, string.IsNullOrWhiteSpace(item.DisplayName) ? "Selected window" : item.DisplayName, process);
     }
 
     /// <summary>

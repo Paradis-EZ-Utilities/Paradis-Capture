@@ -16,8 +16,13 @@ namespace ParadisCapture.Audio;
 /// which places it on the recording timeline. If the device disappears (unplugged mic, default
 /// output switched to headphones…) the source reconnects on its own; the recording continues
 /// with silence for this source in the meantime.</para>
+///
+/// <para>Since 1.1.0 a loopback source can instead follow one application (process loopback, for
+/// window recordings set to "Selected application only"). If Windows can't provide that stream,
+/// the source falls back to ordinary loopback of the output device for the rest of the recording,
+/// so the recording never ends up silent because of it.</para>
 /// </summary>
-public sealed class WasapiCaptureSource : IDisposable
+public sealed class WasapiCaptureSource : IAudioCaptureSource
 {
     private const long BufferDurationHns = 2_000_000; // 200 ms WASAPI buffer
     private const int PollIntervalMs = 10;
@@ -30,6 +35,7 @@ public sealed class WasapiCaptureSource : IDisposable
     private readonly ManualResetEventSlim _started = new(false);
     private Thread? _thread;
     private bool _reportedProblem;
+    private uint _processId; // app-only loopback target; 0 = whole output device
 
     /// <summary>Non-fatal problem for the user ("Microphone disconnected").</summary>
     public event Action<string>? Problem;
@@ -37,13 +43,24 @@ public sealed class WasapiCaptureSource : IDisposable
     /// <summary>The source is capturing again after a problem.</summary>
     public event Action<string>? Recovered;
 
-    public WasapiCaptureSource(string? deviceId, bool loopback, AudioSourceTimeline timeline)
+    /// <summary>App-only audio couldn't be used; all computer audio is being recorded instead.</summary>
+    public event Action<string>? FellBack;
+
+    /// <param name="deviceId">Endpoint id, or null for the Windows default.</param>
+    /// <param name="loopback">True for computer audio, false for a microphone.</param>
+    /// <param name="timeline">Where captured packets go.</param>
+    /// <param name="processId">Loopback only: record just this process tree's sound (0 = everything).</param>
+    public WasapiCaptureSource(string? deviceId, bool loopback, AudioSourceTimeline timeline, uint processId = 0)
     {
         _deviceId = string.IsNullOrEmpty(deviceId) ? null : deviceId;
         _loopback = loopback;
         _timeline = timeline;
         _label = loopback ? "Computer audio" : "Microphone";
+        _processId = loopback ? processId : 0;
     }
+
+    /// <summary>True while this source records a single application rather than the whole device.</summary>
+    public bool IsAppOnly => Volatile.Read(ref _processId) != 0;
 
     public string Label => _label;
 
@@ -71,6 +88,28 @@ public sealed class WasapiCaptureSource : IDisposable
         using var enumerator = new MMDeviceEnumerator();
         while (!_stop.IsSet)
         {
+            if (Volatile.Read(ref _processId) != 0)
+            {
+                try
+                {
+                    ProcessCaptureLoop(_processId); // returns only when stopping
+                }
+                catch (Exception ex) when (!_stop.IsSet)
+                {
+                    // Any failure (unsupported Windows, app gone, activation refused) drops back to
+                    // the whole output device for the rest of the recording: never silently mute it.
+                    Log.Warn($"App-only audio (process {_processId}) unavailable; recording all computer audio instead", ex);
+                    Volatile.Write(ref _processId, 0);
+                    _timeline.Reset();
+                    FellBack?.Invoke("This app's sound couldn't be recorded on its own, so all computer audio is being recorded.");
+                }
+                catch (Exception ex)
+                {
+                    Log.Warn($"{_label} (app-only) error during stop", ex);
+                }
+                continue;
+            }
+
             MMDevice? device = null;
             try
             {
@@ -161,38 +200,7 @@ public sealed class WasapiCaptureSource : IDisposable
         {
             while (!_stop.Wait(PollIntervalMs))
             {
-                int packetFrames = capture.GetNextPacketSize();
-                while (packetFrames > 0)
-                {
-                    IntPtr data = capture.GetBuffer(out int frames, out AudioClientBufferFlags flags, out _, out long qpcPosition);
-                    try
-                    {
-                        if (frames > 0)
-                        {
-                            if (stereo.Length < frames * 2) stereo = new float[frames * 2];
-                            var dst = stereo.AsSpan(0, frames * 2);
-                            if ((flags & AudioClientBufferFlags.Silent) != 0)
-                            {
-                                dst.Clear();
-                            }
-                            else
-                            {
-                                unsafe
-                                {
-                                    converter.Convert(new ReadOnlySpan<byte>((void*)data, frames * format.BlockAlign), frames, dst);
-                                }
-                            }
-
-                            long timestamp = SanitizeTimestamp(qpcPosition, frames, format.SampleRate);
-                            _timeline.Push(dst, format.SampleRate, timestamp, (flags & AudioClientBufferFlags.DataDiscontinuity) != 0);
-                        }
-                    }
-                    finally
-                    {
-                        capture.ReleaseBuffer(frames);
-                    }
-                    packetFrames = capture.GetNextPacketSize();
-                }
+                DrainPackets(capture, converter, format, ref stereo);
 
                 if (followDefault && Environment.TickCount64 >= nextDefaultCheck)
                 {
@@ -209,6 +217,84 @@ public sealed class WasapiCaptureSource : IDisposable
         finally
         {
             try { client.Stop(); } catch { /* device may already be gone */ }
+        }
+    }
+
+    /// <summary>Hands every packet waiting in the capture buffer to the timeline.</summary>
+    private void DrainPackets(AudioCaptureClient capture, SampleConverter converter, CaptureFormat format, ref float[] stereo)
+    {
+        int packetFrames = capture.GetNextPacketSize();
+        while (packetFrames > 0)
+        {
+            IntPtr data = capture.GetBuffer(out int frames, out AudioClientBufferFlags flags, out _, out long qpcPosition);
+            try
+            {
+                if (frames > 0)
+                {
+                    if (stereo.Length < frames * 2) stereo = new float[frames * 2];
+                    var dst = stereo.AsSpan(0, frames * 2);
+                    if ((flags & AudioClientBufferFlags.Silent) != 0)
+                    {
+                        dst.Clear();
+                    }
+                    else
+                    {
+                        unsafe
+                        {
+                            converter.Convert(new ReadOnlySpan<byte>((void*)data, frames * format.BlockAlign), frames, dst);
+                        }
+                    }
+
+                    long timestamp = SanitizeTimestamp(qpcPosition, frames, format.SampleRate);
+                    _timeline.Push(dst, format.SampleRate, timestamp, (flags & AudioClientBufferFlags.DataDiscontinuity) != 0);
+                }
+            }
+            finally
+            {
+                capture.ReleaseBuffer(frames);
+            }
+            packetFrames = capture.GetNextPacketSize();
+        }
+    }
+
+    /// <summary>
+    /// Records one application's sound through Windows' process loopback device. The stream is
+    /// event-driven (as process loopback expects) and asks Windows for 48 kHz 16-bit stereo, which
+    /// it converts to from whatever the app plays.
+    /// </summary>
+    private void ProcessCaptureLoop(uint processId)
+    {
+        using var client = ProcessLoopback.Activate(processId, TimeSpan.FromSeconds(3));
+        var waveFormat = new WaveFormat(AudioSourceTimeline.OutputSampleRate, 16, 2);
+        var format = ToCaptureFormat(waveFormat);
+        var converter = new SampleConverter(format);
+        using var packetReady = new AutoResetEvent(false);
+
+        client.Initialize(AudioClientShareMode.Shared,
+            AudioClientStreamFlags.Loopback | AudioClientStreamFlags.EventCallback |
+            AudioClientStreamFlags.AutoConvertPcm | AudioClientStreamFlags.SrcDefaultQuality,
+            BufferDurationHns, 0, waveFormat, Guid.Empty);
+        client.SetEventHandle(packetReady.SafeWaitHandle.DangerousGetHandle());
+
+        using var capture = client.AudioCaptureClient;
+        client.Start();
+        Log.Info($"{_label}: capturing only process {processId} and its child processes ({format})");
+        _started.Set();
+
+        float[] stereo = new float[4096];
+        try
+        {
+            while (!_stop.IsSet)
+            {
+                // Woken by Windows when a packet is ready; the timeout also catches Stop promptly.
+                packetReady.WaitOne(PollIntervalMs * 2);
+                if (_stop.IsSet) break;
+                DrainPackets(capture, converter, format, ref stereo);
+            }
+        }
+        finally
+        {
+            try { client.Stop(); } catch { /* the app may already be gone */ }
         }
     }
 

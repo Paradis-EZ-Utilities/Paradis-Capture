@@ -17,7 +17,7 @@ public abstract record CaptureTarget
     public abstract (GraphicsCaptureItem Item, PixelRect? Crop) Resolve();
 }
 
-public sealed record WindowTarget(GraphicsCaptureItem Item, string Title) : CaptureTarget
+public sealed record WindowTarget(GraphicsCaptureItem Item, string Title, WindowProcess Process) : CaptureTarget
 {
     public override string Description => $"Window: {Title}";
     public override string? NameHint => Title;

@@ -13,6 +13,15 @@
         <TextBlock x:Name="ElapsedText" Text="00:00:00" FontSize="19" FontWeight="SemiBold"
                    VerticalAlignment="Center" Margin="0,0,14,0"
                    FontFamily="Consolas, Cascadia Mono, Segoe UI" />
+        <!-- Microphone on/off for the rest of the recording. Icon, label and tooltip all show the state. -->
+        <Button x:Name="MicButton" Style="{StaticResource FlatButton}" Padding="10,6" Margin="0,0,7,0"
+                Click="OnMic" Cursor="Hand" ToolTipService.ShowOnDisabled="True">
+          <StackPanel Orientation="Horizontal">
+            <TextBlock x:Name="MicGlyph" FontFamily="Segoe Fluent Icons, Segoe MDL2 Assets" FontSize="14"
+                       VerticalAlignment="Center" Text="&#xE720;" />
+            <TextBlock x:Name="MicLabel" Margin="6,0,0,0" VerticalAlignment="Center" Text="Mic" />
+          </StackPanel>
+        </Button>
         <Button x:Name="PauseButton" Style="{StaticResource FlatButton}" Content="Pause"
                 Padding="12,6" Click="OnPause" Cursor="Hand" />
         <Button x:Name="StopButton" Style="{StaticResource FlatButton}" Content="Stop"

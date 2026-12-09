@@ -58,6 +58,15 @@ public sealed class RecordingController
         _tray?.Refresh();
     }
 
+    /// <summary>Mutes or unmutes the microphone without interrupting the recording.</summary>
+    public void ToggleMicrophone()
+    {
+        if (_session == null || _stopTask != null) return;
+        _session.SetMicrophone(!_session.MicrophoneOn);
+        _bar?.RefreshMicrophone();
+        _tray?.Refresh();
+    }
+
     /// <summary>Stops the recording; the result arrives via <see cref="Finished"/>.</summary>
     public void Stop()
     {

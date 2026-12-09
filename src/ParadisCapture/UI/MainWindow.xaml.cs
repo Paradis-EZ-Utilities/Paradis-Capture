@@ -27,8 +27,9 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         _settings = SettingsService.Load();
-        SystemAudioToggle.IsChecked = _settings.RecordSystemAudio;
-        MicrophoneToggle.IsChecked = _settings.RecordMicrophone;
+        // The saved defaults set where the toggles start; flipping them here is a choice for this
+        // recording only and is never written back (see OnAudioToggled).
+        ApplyAudioDefaults();
         UpdateFolderText();
         UpdateHotkeyHint();
         UpdatePresetText();
@@ -120,15 +121,36 @@ public partial class MainWindow : Window
     {
         _target = target;
         TargetText.Text = target.Description;
-        TargetDetailText.Text = target switch
+        UpdateTargetDetail();
+        StatusText.Text = "";
+        UpdateRecordButton();
+    }
+
+    private void UpdateTargetDetail()
+    {
+        if (_target == null) return;
+        TargetDetailText.Text = _target switch
         {
-            WindowTarget => "The window is recorded even if other windows cover it.",
+            WindowTarget w => WindowDetail(w),
             MonitorTarget m => $"Everything on {m.Monitor.DisplayName} is recorded.",
             RegionTarget r => $"{r.Region.Width} × {r.Region.Height} pixels on {r.Monitor.DisplayName}.",
             _ => "",
         };
-        StatusText.Text = "";
-        UpdateRecordButton();
+    }
+
+    /// <summary>
+    /// For window recordings with "Selected application only" chosen in Settings, the one place
+    /// that says whose sound will be recorded. Otherwise the line is exactly as before.
+    /// </summary>
+    private string WindowDetail(WindowTarget w)
+    {
+        if (_settings.WindowAudio != WindowAudioSource.SelectedApplication || SystemAudioToggle.IsChecked != true)
+        {
+            return "The window is recorded even if other windows cover it.";
+        }
+        return w.Process.IsKnown
+            ? "Only this app's sound is recorded, not other computer audio."
+            : "This app's sound can't be separated, so all computer audio is recorded.";
     }
 
     private void UpdateRecordButton()
@@ -140,11 +162,16 @@ public partial class MainWindow : Window
 
     // ------------------------------------------------------------- audio & folder
 
-    private void OnAudioToggled(object sender, RoutedEventArgs e)
+    /// <summary>
+    /// The toggles are this recording's choice only. Deliberately not saved: the next launch starts
+    /// from the defaults in Settings again (changed in 1.1.0; earlier versions saved them here).
+    /// </summary>
+    private void OnAudioToggled(object sender, RoutedEventArgs e) => UpdateTargetDetail();
+
+    private void ApplyAudioDefaults()
     {
-        _settings.RecordSystemAudio = SystemAudioToggle.IsChecked == true;
-        _settings.RecordMicrophone = MicrophoneToggle.IsChecked == true;
-        SettingsService.Save(_settings);
+        SystemAudioToggle.IsChecked = _settings.DefaultComputerAudio;
+        MicrophoneToggle.IsChecked = _settings.DefaultMicrophone;
     }
 
     private void OnChangeFolder(object sender, RoutedEventArgs e)
@@ -184,12 +211,16 @@ public partial class MainWindow : Window
             return;
         }
 
+        bool oldComputer = _settings.DefaultComputerAudio, oldMic = _settings.DefaultMicrophone;
         var window = new SettingsWindow(_settings) { Owner = this };
         if (window.ShowDialog() == true)
         {
             SettingsService.Save(_settings);
-            SystemAudioToggle.IsChecked = _settings.RecordSystemAudio;
-            MicrophoneToggle.IsChecked = _settings.RecordMicrophone;
+            // Only a changed default moves a toggle; an unrelated settings change keeps this
+            // recording's choice.
+            if (_settings.DefaultComputerAudio != oldComputer) SystemAudioToggle.IsChecked = _settings.DefaultComputerAudio;
+            if (_settings.DefaultMicrophone != oldMic) MicrophoneToggle.IsChecked = _settings.DefaultMicrophone;
+            UpdateTargetDetail();
             UpdateFolderText();
             UpdateHotkeyHint();
             UpdatePresetText();
@@ -260,7 +291,8 @@ public partial class MainWindow : Window
             _settings.OutputDeviceId,
             _settings.FrameRate,
             _settings.Quality,
-            _settings.CaptureCursor);
+            _settings.CaptureCursor,
+            _settings.WindowAudio);
 
         _controller = new RecordingController(this, options, _settings.HideControlsWhileRecording);
         _controller.Finished += OnRecordingFinished;

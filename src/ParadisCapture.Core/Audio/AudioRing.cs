@@ -14,6 +14,7 @@ public sealed class AudioRing
     private long _readPosition;   // frames before this have been consumed by the mixer
     private long _droppedLateFrames;
     private long _droppedOverflowFrames;
+    private long _writtenFrames;
 
     public AudioRing(int capacityFrames)
     {
@@ -28,6 +29,9 @@ public sealed class AudioRing
 
     /// <summary>Frames that arrived after the mixer had already emitted their slot.</summary>
     public long DroppedLateFrames { get { lock (_lock) return _droppedLateFrames; } }
+
+    /// <summary>Frames actually stored for mixing (diagnostics: shows a source really delivered audio).</summary>
+    public long WrittenFrames { get { lock (_lock) return _writtenFrames; } }
 
     /// <summary>Frames that were too far ahead of the mixer to fit.</summary>
     public long DroppedOverflowFrames { get { lock (_lock) return _droppedOverflowFrames; } }
@@ -62,6 +66,7 @@ public sealed class AudioRing
 
             int srcOffset = (int)(start - position) * 2;
             int count = (int)(end - start);
+            _writtenFrames += count;
             int idx = (int)(start % _capacityFrames);
             int first = Math.Min(count, _capacityFrames - idx);
             stereo.Slice(srcOffset, first * 2).CopyTo(_buffer.AsSpan(idx * 2, first * 2));

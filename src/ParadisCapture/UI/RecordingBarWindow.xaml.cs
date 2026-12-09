@@ -11,7 +11,8 @@ using ParadisCapture.Services;
 namespace ParadisCapture.UI;
 
 /// <summary>
-/// The small always-on-top bar shown while recording: red dot, elapsed time, Pause and Stop.
+/// The small always-on-top bar shown while recording: red dot, elapsed time, microphone on/off,
+/// Pause and Stop.
 /// The only window excluded from capture, and only while it exists (i.e. while recording), so it
 /// never appears in the recording.
 /// </summary>
@@ -34,6 +35,7 @@ public partial class RecordingBarWindow : Window
         _timer.Tick += (_, _) => Tick();
         _timer.Start();
         Tick();
+        RefreshMicrophone();
     }
 
     protected override void OnSourceInitialized(EventArgs e)
@@ -89,9 +91,35 @@ public partial class RecordingBarWindow : Window
         Tick();
     }
 
+    /// <summary>Shows the microphone's state: icon, label, colour and tooltip.</summary>
+    public void RefreshMicrophone()
+    {
+        if (!_session.HasAudioTrack)
+        {
+            // No audio track was started (both audio switches off), so there's nothing to add the mic to.
+            MicButton.IsEnabled = false;
+            MicGlyph.Text = MicOffGlyph;
+            MicLabel.Text = "No audio";
+            MicButton.ToolTip = "This recording has no sound. Switch on computer audio or the microphone before recording to use this.";
+            return;
+        }
+
+        bool on = _session.MicrophoneOn;
+        MicGlyph.Text = on ? MicOnGlyph : MicOffGlyph;
+        // Status wording ("Mic: on"), not a command, so it can't be misread as "click to turn on".
+        MicLabel.Text = on ? "Mic: on" : "Mic: off";
+        MicButton.Opacity = on ? 1.0 : 0.6;
+        MicGlyph.Foreground = on ? (System.Windows.Media.Brush)FindResource("Text") : (System.Windows.Media.Brush)FindResource("Record");
+        MicButton.ToolTip = on ? "Your microphone is being recorded. Click to mute it." : "Your microphone is off and not being recorded. Click to turn it on.";
+    }
+
+    private const string MicOnGlyph = "\uE720";  // Microphone
+    private const string MicOffGlyph = "\uEC54"; // MicOff
+
     public void ShowFinishing()
     {
         _finishing = true;
+        MicButton.IsEnabled = false;
         PauseButton.IsEnabled = false;
         StopButton.IsEnabled = false;
         StopButton.Content = "Saving…";
@@ -130,6 +158,8 @@ public partial class RecordingBarWindow : Window
     }
 
     private void OnStop(object sender, RoutedEventArgs e) => _controller.Stop();
+
+    private void OnMic(object sender, RoutedEventArgs e) => _controller.ToggleMicrophone();
 
     private void OnMinimizeToTray(object sender, RoutedEventArgs e) => MinimizeToTray();
 

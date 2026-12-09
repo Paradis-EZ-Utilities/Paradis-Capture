@@ -1,52 +1,10 @@
-using System.Text.Json;
-using System.Text.Json.Nodes;
-using System.Text.Json.Serialization;
-using ParadisCapture.Core.Video;
+using ParadisCapture.Core.Settings;
 
 namespace ParadisCapture.Services;
-
-public sealed class AppSettings
-{
-    public string SaveFolder { get; set; } = DefaultSaveFolder;
-    public bool RecordSystemAudio { get; set; } = true;
-    public bool RecordMicrophone { get; set; }
-    /// <summary>Endpoint id, or null for the Windows default device.</summary>
-    public string? MicrophoneDeviceId { get; set; }
-    /// <summary>Endpoint id of the output device whose sound is recorded, or null for the default.</summary>
-    public string? OutputDeviceId { get; set; }
-    public int FrameRate { get; set; } = 30;
-    public VideoQuality Quality { get; set; } = VideoQuality.Standard;
-    public bool CaptureCursor { get; set; } = true;
-    /// <summary>Hotkey text such as "Ctrl+Shift+F9"; empty = disabled.</summary>
-    public string StartStopHotkey { get; set; } = "Ctrl+Shift+F9";
-    public string PauseResumeHotkey { get; set; } = "Ctrl+Shift+F10";
-    /// <summary>While recording, hide the control window and use the tray icon instead.</summary>
-    public bool HideControlsWhileRecording { get; set; }
-
-    public static string DefaultSaveFolder =>
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyVideos), "Recordings");
-
-    public AppSettings Clone() => (AppSettings)MemberwiseClone();
-
-    public void Normalize()
-    {
-        if (FrameRate != 60) FrameRate = 30;
-        if (!Enum.IsDefined(Quality)) Quality = VideoQuality.Standard;
-        if (string.IsNullOrWhiteSpace(SaveFolder)) SaveFolder = DefaultSaveFolder;
-        StartStopHotkey ??= "";
-        PauseResumeHotkey ??= "";
-    }
-}
 
 /// <summary>Loads/saves settings as JSON in %LocalAppData%\ParadisCapture\settings.json.</summary>
 public static class SettingsService
 {
-    private static readonly JsonSerializerOptions Options = new()
-    {
-        WriteIndented = true,
-        Converters = { new JsonStringEnumConverter() },
-    };
-
     public static string FilePath { get; } =
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "ParadisCapture", "settings.json");
 
@@ -64,12 +22,9 @@ public static class SettingsService
             }
             if (File.Exists(FilePath))
             {
-                var s = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(FilePath), Options);
-                if (s != null)
-                {
-                    s.Normalize();
-                    return s;
-                }
+                var s = AppSettingsJson.Parse(File.ReadAllText(FilePath));
+                if (s != null) return s;
+                Log.Warn("Settings file is not valid; using defaults");
             }
         }
         catch (Exception ex)
@@ -87,12 +42,8 @@ public static class SettingsService
     {
         try
         {
-            var node = JsonNode.Parse(File.ReadAllText(LegacyFilePath)) as JsonObject;
-            if (node == null) return null;
-            node.Remove(nameof(AppSettings.Quality));
-            var s = node.Deserialize<AppSettings>(Options);
+            var s = AppSettingsJson.Parse(File.ReadAllText(LegacyFilePath), dropQuality: true);
             if (s == null) return null;
-            s.Normalize();
             Save(s);
             Log.Info("Imported settings from Simple Recorder");
             return s;
@@ -110,7 +61,7 @@ public static class SettingsService
         {
             Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
             string tmp = FilePath + ".tmp";
-            File.WriteAllText(tmp, JsonSerializer.Serialize(settings, Options));
+            File.WriteAllText(tmp, AppSettingsJson.Serialize(settings));
             File.Move(tmp, FilePath, overwrite: true);
         }
         catch (Exception ex)
